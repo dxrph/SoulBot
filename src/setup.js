@@ -203,6 +203,16 @@ function channelOw(guild, R, cat, ch) {
     // counter channels: visible to all, nobody joins (admins bypass overwrites anyway)
     for (const r of [everyone, R.player, ...staff]) ow.push({ id: r.id, deny: [V.Connect] });
   }
+  if (ch.private) {
+    // visible to members, but only staff (allowed at category level) can join
+    for (const r of [everyone, R.player]) ow.push({ id: r.id, deny: [V.Connect] });
+  }
+  if (ch.streamerOnly && R.streamer) {
+    // hidden from everyone but the Streamer role and staff
+    ow.push({ id: everyone.id, deny: [V.ViewChannel] });
+    ow.push({ id: R.player.id, deny: [V.ViewChannel] });
+    ow.push({ id: R.streamer.id, allow: [V.ViewChannel, ...(ch.type === 'voice' ? [V.Connect, V.Speak] : [])] });
+  }
   if (ch.noPosts) {
     ow.push({ id: everyone.id, deny: [V.CreatePublicThreads, V.CreatePrivateThreads] });
     ow.push({ id: R.player.id, deny: [V.CreatePublicThreads, V.CreatePrivateThreads] });
@@ -324,4 +334,6 @@ async function refreshPanels(guild) {
   }
 }
 
-module.exports = { onInteraction, commands, specialNames, renameLegacy };
+module.exports = {
+  onInteraction, commands, specialNames, renameLegacy, categoryOw, channelOw,
+};
