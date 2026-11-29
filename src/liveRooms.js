@@ -1,5 +1,5 @@
 // Pure helpers for the live studio rooms (no Discord calls, so they are tested without a server).
-const { PermissionFlagsBits: V } = require('discord.js');
+const { PermissionFlagsBits: V, PermissionsBitField } = require('discord.js');
 const { mergeOw } = require('./util');
 
 // Raw text from a modal -> a safe room name: no mentions, links, control characters, no leading symbols
@@ -87,7 +87,33 @@ function orphanGuestRoles(roleList, usedIds, {
     && now - r.createdTimestamp >= minAgeMs).map((r) => r.id);
 }
 
+// A room is closed when @everyone or Egoisti are denied Connect
+function overwriteDeniesConnect(o) {
+  const deny = o?.deny;
+  if (!deny) return false;
+  if (typeof deny.has === 'function') return deny.has(V.Connect);
+  return PermissionsBitField.resolve(deny) & V.Connect;
+}
+
+function isRoomLocked(overwrites, everyoneId, playerId) {
+  const list = overwrites?.cache ?? overwrites;
+  const get = (id) => (list?.get ? list.get(id) : [...(list ?? [])].find((o) => o.id === id));
+  return [everyoneId, playerId].filter(Boolean).some((id) => overwriteDeniesConnect(get(id)));
+}
+
+// Compact status lines for the room panel (pure, so the tests can check the wording)
+function formatRoomStatus({
+  ownerId, locked, limit = 0, guests = 0, guestRoleId = null,
+}) {
+  return {
+    owner: `<@${ownerId}>`,
+    state: locked ? '🔒 Chiusa' : '🔓 Aperta',
+    limit: limit ? String(limit) : 'Nessuno',
+    guests: guestRoleId ? `${guests} con accesso · <@&${guestRoleId}>` : `${guests} con accesso`,
+  };
+}
+
 module.exports = {
-  guestRoleName, findGuestRoleId, orphanGuestRoles,
+  guestRoleName, findGuestRoleId, orphanGuestRoles, isRoomLocked, formatRoomStatus,
   sanitizeRoomName, fallbackName, parseLimit, roomChannelName, isLiveRoom, canCreateRoom, ownerOf, roomOverwrites,
 };

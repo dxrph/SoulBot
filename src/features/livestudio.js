@@ -7,12 +7,12 @@ const {
 } = require('discord.js');
 const { categories, settings } = require('../template');
 const { roleMap, channelByKey, isStaff } = require('../util');
-const { palette, withFooter, baseEmbed } = require('../style');
+const { palette, LINE, withFooter, baseEmbed } = require('../style');
 const { rateGuard } = require('../rateGuard');
 const { roleColors } = require('../roleSetup');
 const {
   sanitizeRoomName, fallbackName, parseLimit, roomChannelName, isLiveRoom, canCreateRoom, ownerOf, roomOverwrites,
-  guestRoleName, findGuestRoleId, orphanGuestRoles,
+  guestRoleName, findGuestRoleId, orphanGuestRoles, isRoomLocked, formatRoomStatus,
 } = require('../liveRooms');
 
 const CFG = settings.liveRooms;
@@ -24,6 +24,7 @@ const timers = new Map(); // roomId -> pending delete timer
 const creating = new Set(); // userIds with a creation in progress
 
 const PANEL_TITLE = '🎙️ Stanze live';
+const ROOM_TITLE = '🎛️ Il tuo studio';
 const ephemeral = (i, content) => i.reply({ content, flags: MessageFlags.Ephemeral });
 
 const studioCategory = (guild) => guild.channels.cache
@@ -65,15 +66,12 @@ function studioPanel() {
   return {
     embeds: [withFooter(baseEmbed(palette.accent)
       .setTitle(PANEL_TITLE)
-      .setDescription(
-        'Fai live o giochi con gli amici? Apri la tua stanza vocale con un click.\n\n' +
-        '**1.** Premi **Crea la tua stanza** e scegli il nome (e, se vuoi, il limite di persone).\n' +
-        '**2.** Il bot ti sposta dentro, se sei già in una vocale. Altrimenti entra dal link che ti manda.\n' +
-        '**3.** Il bot crea anche un ruolo **Ospite** per la tua stanza: con **Dai accesso** lo dai a chi deve entrare, con **Togli accesso** lo ritiri.\n' +
-        '**4.** Nella chat della stanza trovi anche rinomina, apri/chiudi, limite e caccia.\n' +
-        '**5.** Quando esci e resta vuota, la stanza e il suo ruolo spariscono da soli.\n\n' +
-        '🔒 La stanza nasce **chiusa**: entra solo chi ha il ruolo Ospite (e lo staff). La puoi aprire a tutti quando vuoi.\n' +
-        '*Serve il ruolo **Streamer**: chiedilo a ONYZUK4.*',
+      .setDescription(`Apri il tuo dominio vocale. Niente rituale: un pulsante e sei in onda.\n${LINE}`)
+      .addFields(
+        { name: '1️⃣  Crea', value: 'Scegli il nome e, se vuoi, un limite di persone.' },
+        { name: '2️⃣  Entra', value: 'Ti sposto in vocale, oppure ti mando il link.' },
+        { name: '3️⃣  Invita', value: 'Dai il ruolo **Ospite** a chi deve entrare. Esci e resta vuota: sparisce tutto.' },
+        { name: '\u200b', value: `${LINE}\n🎟️ Serve il ruolo **Streamer** — chiedilo a ONYZUK4. La stanza nasce **chiusa**.` },
       ))],
     components: [new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId('lstudio:create').setLabel('Crea la tua stanza').setEmoji('🎙️').setStyle(ButtonStyle.Primary),
@@ -81,18 +79,24 @@ function studioPanel() {
   };
 }
 
-function roomPanel(owner, guestRole = null) {
-  const guest = guestRole ? `<@&${guestRole.id}>` : 'il ruolo Ospite';
+function roomPanel({
+  owner, guestRole = null, locked = true, limit = 0, guests = 0,
+}) {
+  const status = formatRoomStatus({
+    ownerId: owner.id, locked, limit, guests, guestRoleId: guestRole?.id ?? null,
+  });
   return {
     content: `<@${owner.id}>`,
     allowedMentions: { users: [owner.id] },
-    embeds: [withFooter(baseEmbed(palette.primary)
-      .setTitle('🎛️ Il tuo studio')
-      .setDescription(
-        `La stanza è tua, <@${owner.id}>. Solo tu (e lo staff) puoi usare i pulsanti.\n` +
-        `🎟️ Chi ha ${guest} può entrare. Usa **Dai accesso** per darlo a chi vuoi e **Togli accesso** per ritirarlo.\n` +
-        '✏️ **Rinomina** · 🔓 **Apri/Chiudi** · 👥 **Limite** · 🚪 **Caccia**\n' +
-        '*Nasce chiusa. Quando resta vuota, la stanza e il ruolo si cancellano da soli.*',
+    embeds: [withFooter(baseEmbed(locked ? palette.accent : palette.primary)
+      .setTitle(ROOM_TITLE)
+      .setDescription(`Solo tu e lo staff muovete i fili. Resta vuota, e sparisce — stanza e ruolo.\n${LINE}`)
+      .addFields(
+        { name: '👑 Proprietario', value: status.owner, inline: true },
+        { name: '📡 Stato', value: status.state, inline: true },
+        { name: '\u200b', value: '\u200b', inline: false }, // breaks the row so the next two sit side by side (Discord does 3 inline per row)
+        { name: '👥 Limite', value: status.limit, inline: true },
+        { name: '🎟️ Ospiti', value: status.guests, inline: true },
       ))],
     components: [
       new ActionRowBuilder().addComponents(
@@ -102,11 +106,38 @@ function roomPanel(owner, guestRole = null) {
       ),
       new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('lstudio:rename').setLabel('Rinomina').setEmoji('✏️').setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId('lstudio:lock').setLabel('Apri/Chiudi').setEmoji('🔓').setStyle(ButtonStyle.Secondary),
+        locked
+          ? new ButtonBuilder().setCustomId('lstudio:lock').setLabel('Apri').setEmoji('🔓').setStyle(ButtonStyle.Success)
+          : new ButtonBuilder().setCustomId('lstudio:lock').setLabel('Chiudi').setEmoji('🔒').setStyle(ButtonStyle.Secondary),
         new ButtonBuilder().setCustomId('lstudio:limit').setLabel('Limite').setEmoji('👥').setStyle(ButtonStyle.Secondary),
       ),
     ],
   };
+}
+
+function panelForRoom(room, guild) {
+  const R = roleMap(guild);
+  const ownerId = ownerOf(room.permissionOverwrites.cache.values());
+  const roleId = guestRoleId(guild, room);
+  const guestRole = roleId ? guild.roles.cache.get(roleId) : null;
+  return roomPanel({
+    owner: { id: ownerId },
+    guestRole,
+    locked: isRoomLocked(room.permissionOverwrites, guild.roles.everyone.id, R.player?.id),
+    limit: room.userLimit ?? 0,
+    guests: guestRole?.members?.size ?? 0,
+  });
+}
+
+async function refreshRoomPanel(room, message) {
+  const payload = panelForRoom(room, room.guild);
+  if (message?.embeds?.[0]?.title === ROOM_TITLE) {
+    await message.edit(payload).catch(() => {});
+    return;
+  }
+  const recent = await room.messages.fetch({ limit: 20 }).catch(() => null);
+  const mine = recent && [...recent.values()].find((m) => m.author?.id === room.client?.user?.id && m.embeds[0]?.title === ROOM_TITLE);
+  if (mine) await mine.edit(payload).catch(() => {});
 }
 
 // ---- deleting empty rooms ---------------------------------------------------------------------
@@ -136,15 +167,15 @@ async function openCreate(i) {
   const mine = liveRooms(i.guild).find((r) => ownerOf(r.permissionOverwrites.cache.values()) === i.user.id);
   if (mine) return ephemeral(i, `Hai già una stanza: <#${mine.id}>. Chiudila (esci e resta vuota) prima di aprirne un'altra.`);
   if (liveRooms(i.guild).size >= CFG.maxRooms) return ephemeral(i, `Ci sono già ${CFG.maxRooms} stanze live aperte. Riprova tra poco.`);
-  return i.showModal(new ModalBuilder().setCustomId('lstudio:create-modal').setTitle('Crea la tua stanza live')
+  return i.showModal(new ModalBuilder().setCustomId('lstudio:create-modal').setTitle('Nuova stanza live')
     .addComponents(
       new ActionRowBuilder().addComponents(
         new TextInputBuilder().setCustomId('name').setLabel('Nome della stanza').setStyle(TextInputStyle.Short)
-          .setMaxLength(CFG.maxNameLength).setRequired(true).setPlaceholder('Es. Ranked con Luca'),
+          .setMaxLength(CFG.maxNameLength).setRequired(true).setPlaceholder('es. Ranked con Luca'),
       ),
       new ActionRowBuilder().addComponents(
-        new TextInputBuilder().setCustomId('limit').setLabel('Limite di persone (vuoto = nessuno, max 99)')
-          .setStyle(TextInputStyle.Short).setMaxLength(2).setRequired(false),
+        new TextInputBuilder().setCustomId('limit').setLabel('Limite di persone (facoltativo)')
+          .setStyle(TextInputStyle.Short).setMaxLength(2).setRequired(false).setPlaceholder('vuoto = nessuno, max 99'),
       ),
     ));
 }
@@ -197,10 +228,13 @@ async function createSubmit(i) {
     scheduleDelete(i.guild, room, CFG.neverJoinedSeconds); // cancelled as soon as someone joins
     let moved = false;
     if (i.member.voice?.channelId) moved = await i.member.voice.setChannel(room).then(() => true, () => false);
-    await room.send(roomPanel(i.member, guestRole)).catch(() => {});
+    await room.send(roomPanel({
+      owner: i.member, guestRole, locked: true, limit, guests: 0,
+    })).catch(() => {});
+    const roleBit = guestRole ? ` Ruolo ospiti: <@&${guestRole.id}>.` : '';
     await i.editReply(moved
-      ? `🎙️ Stanza **${name}** pronta, ti ho spostato dentro. I comandi sono nella chat della stanza.${guestRole ? ` Il ruolo per gli ospiti è <@&${guestRole.id}>.` : ''}`
-      : `🎙️ Stanza **${name}** pronta: entra da qui <#${room.id}> entro ${Math.round(CFG.neverJoinedSeconds / 60)} minuti, altrimenti si chiude. I comandi sono nella chat della stanza.${guestRole ? ` Il ruolo per gli ospiti è <@&${guestRole.id}>.` : ''}`);
+      ? `🎙️ **${name}** è pronta, ti ho spostato dentro.${roleBit}`
+      : `🎙️ **${name}** è pronta: entra in <#${room.id}> entro ${Math.round(CFG.neverJoinedSeconds / 60)} minuti, o si chiude.${roleBit}`);
   } catch (err) {
     console.error(err);
     await i.editReply('Non sono riuscito a creare la stanza, riprova tra poco.').catch(() => {});
@@ -216,7 +250,7 @@ async function rename(i, room) {
   return i.showModal(new ModalBuilder().setCustomId('lstudio:rename-modal').setTitle('Rinomina la stanza')
     .addComponents(new ActionRowBuilder().addComponents(
       new TextInputBuilder().setCustomId('name').setLabel('Nuovo nome').setStyle(TextInputStyle.Short)
-        .setMaxLength(CFG.maxNameLength).setRequired(true),
+        .setMaxLength(CFG.maxNameLength).setRequired(true).setPlaceholder('es. Ranked con Luca'),
     )));
 }
 
@@ -229,7 +263,8 @@ async function renameSubmit(i, room) {
   await room.setName(roomChannelName(CFG.prefix, name), `Rinominata da ${i.user.tag}`);
   const roleId = guestRoleId(i.guild, room);
   if (roleId) await i.guild.roles.cache.get(roleId)?.setName(guestRoleName(CFG.rolePrefix, name), 'Stanza rinominata').catch(() => {});
-  return ephemeral(i, `Fatto: la stanza ora si chiama **${name}**.`);
+  await refreshRoomPanel(room, i.message);
+  return ephemeral(i, `✅ Ora si chiama **${name}**.`);
 }
 
 async function toggleLock(i, room) {
@@ -246,20 +281,24 @@ async function toggleLock(i, room) {
       else await room.permissionOverwrites.edit(m.id, { Connect: true }).catch(() => {});
     }
   }
-  return ephemeral(i, locked ? '🔓 Stanza aperta: entra chiunque abbia il ruolo Egoisti.' : '🔒 Stanza chiusa: entra solo chi ha il ruolo Ospite (e lo staff). Chi è già dentro lo ha ricevuto.');
+  await refreshRoomPanel(room, i.message);
+  return ephemeral(i, locked
+    ? '🔓 Aperta: entra chi ha il ruolo Egoisti.'
+    : '🔒 Chiusa: entra solo chi ha il ruolo Ospite, e lo staff.');
 }
 
 const limitModal = () => new ModalBuilder().setCustomId('lstudio:limit-modal').setTitle('Limite di persone')
   .addComponents(new ActionRowBuilder().addComponents(
-    new TextInputBuilder().setCustomId('limit').setLabel('Numero massimo (vuoto o 0 = nessun limite, max 99)')
-      .setStyle(TextInputStyle.Short).setMaxLength(2).setRequired(false),
+    new TextInputBuilder().setCustomId('limit').setLabel('Numero massimo (0 o vuoto = nessuno)')
+      .setStyle(TextInputStyle.Short).setMaxLength(2).setRequired(false).setPlaceholder('es. 6'),
   ));
 
 async function limitSubmit(i, room) {
   const n = parseLimit(i.fields.getTextInputValue('limit'));
   if (n === null) return ephemeral(i, 'Serve un numero tra 0 e 99.');
   await room.setUserLimit(n, `Limite impostato da ${i.user.tag}`);
-  return ephemeral(i, n ? `👥 Limite: **${n}** persone.` : '👥 Nessun limite.');
+  await refreshRoomPanel(room, i.message);
+  return ephemeral(i, n ? `👥 Limite: **${n}**.` : '👥 Nessun limite.');
 }
 
 const pickUser = (i, customId, content, placeholder) => i.reply({
@@ -279,7 +318,8 @@ async function grantSubmit(i, room) {
   if (room.permissionOverwrites.cache.get(targetId)?.deny.has(V.Connect)) await room.permissionOverwrites.edit(targetId, { Connect: null }).catch(() => {});
   if (roleId) await target.roles.add(roleId, `Accesso dato da ${i.user.tag}`);
   else await room.permissionOverwrites.edit(targetId, { ViewChannel: true, Connect: true, Speak: true }); // no guest role (role limit reached)
-  return i.update({ content: `🎟️ <@${targetId}> può entrare in <#${room.id}>${roleId ? ` (ruolo <@&${roleId}>)` : ''}. Mandagli il link!`, components: [], allowedMentions: { parse: [] } });
+  await refreshRoomPanel(room);
+  return i.update({ content: `🎟️ <@${targetId}> può entrare. Mandagli il link della stanza.`, components: [], allowedMentions: { parse: [] } });
 }
 
 async function revokeSubmit(i, room) {
@@ -294,7 +334,8 @@ async function revokeSubmit(i, room) {
   const closed = room.permissionOverwrites.cache.get(i.guild.roles.everyone.id)?.deny.has(V.Connect);
   const inside = room.members.get(targetId);
   if (inside && closed && !isStaff(inside)) await inside.voice.disconnect(`Accesso tolto da ${i.user.tag}`).catch(() => {});
-  return i.update({ content: `🚫 <@${targetId}> non ha più accesso a questa stanza.`, components: [], allowedMentions: { parse: [] } });
+  await refreshRoomPanel(room);
+  return i.update({ content: `🚫 Accesso tolto a <@${targetId}>.`, components: [], allowedMentions: { parse: [] } });
 }
 
 async function kickSubmit(i, room) {
@@ -308,7 +349,8 @@ async function kickSubmit(i, room) {
   const roleId = guestRoleId(i.guild, room);
   if (roleId && target) await target.roles.remove(roleId, `Cacciato da ${i.user.tag}`).catch(() => {});
   if (target) await target.voice.disconnect(`Cacciato da ${i.user.tag}`).catch(() => {});
-  return i.update({ content: `🚪 <@${targetId}> non può più entrare in questa stanza.`, components: [] });
+  await refreshRoomPanel(room);
+  return i.update({ content: `🚪 <@${targetId}> è fuori.`, components: [] });
 }
 
 async function onInteraction(i) {
@@ -327,7 +369,7 @@ async function onInteraction(i) {
       case 'lstudio:lock': return await toggleLock(i, room);
       case 'lstudio:limit': return await i.showModal(limitModal());
       case 'lstudio:limit-modal': return await limitSubmit(i, room);
-      case 'lstudio:grant': return await pickUser(i, 'lstudio:grant-select', 'A chi dai accesso?', 'Scegli chi può entrare');
+      case 'lstudio:grant': return await pickUser(i, 'lstudio:grant-select', 'A chi dai accesso?', 'Scegli un ospite');
       case 'lstudio:grant-select': return await grantSubmit(i, room);
       case 'lstudio:revoke': return await pickUser(i, 'lstudio:revoke-select', 'A chi togli l\'accesso?', 'Scegli a chi toglierlo');
       case 'lstudio:revoke-select': return await revokeSubmit(i, room);
@@ -379,5 +421,5 @@ async function onReady(client) {
 const panels = { livepanel: () => studioPanel() };
 
 module.exports = {
-  init, onReady, onInteraction, panels, studioPanel, roomPanel, PANEL_TITLE,
+  init, onReady, onInteraction, panels, studioPanel, roomPanel, panelForRoom, PANEL_TITLE, ROOM_TITLE,
 };

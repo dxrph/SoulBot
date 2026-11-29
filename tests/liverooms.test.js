@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const { PermissionsBitField, PermissionFlagsBits: V, ChannelType } = require('discord.js');
 const { roles, categories, settings } = require('../src/template');
 const { categoryOw, channelOw } = require('../src/setup');
-const { panels, studioPanel, roomPanel } = require('../src/features/livestudio');
+const { panels, studioPanel, roomPanel, PANEL_TITLE, ROOM_TITLE } = require('../src/features/livestudio');
 const features = require('../src/features');
 const {
-  guestRoleName, findGuestRoleId, orphanGuestRoles,
+  guestRoleName, findGuestRoleId, orphanGuestRoles, isRoomLocked, formatRoomStatus,
   sanitizeRoomName, fallbackName, parseLimit, roomChannelName, isLiveRoom, canCreateRoom, ownerOf, roomOverwrites,
 } = require('../src/liveRooms');
 
@@ -171,12 +171,21 @@ test('ownerOf legge il proprietario dai permessi della stanza', () => {
 
 test('pannelli: palette, pulsanti e limiti Discord', () => {
   const p = studioPanel();
-  assert.equal(p.embeds[0].data.title, '🎙️ Stanze live');
+  assert.equal(p.embeds[0].data.title, PANEL_TITLE);
   assert.equal(p.embeds[0].data.color, 0x7C4DFF);
   assert.equal(p.components[0].components[0].data.custom_id, 'lstudio:create');
   assert.ok(p.embeds[0].data.description.length < 4096);
-  const r = roomPanel({ id: '42' });
-  assert.equal(r.embeds[0].data.color, 0x4FC3F7);
+  const fields = p.embeds[0].data.fields;
+  assert.ok(fields.length >= 3 && fields.length <= 25);
+  assert.ok(fields.every((f) => f.name.length <= 256 && f.value.length <= 1024));
+  const text = JSON.stringify(p);
+  assert.ok(text.includes('Crea'));
+  assert.ok(text.includes('Entra'));
+  assert.ok(text.includes('Invita'));
+  assert.equal(text.includes('**5.**'), false, 'niente muro di 5 passi');
+  const r = roomPanel({ owner: { id: '42' } });
+  assert.equal(r.embeds[0].data.title, ROOM_TITLE);
+  assert.equal(r.embeds[0].data.color, 0x7C4DFF, 'chiusa = viola');
   const ids = r.components.flatMap((row) => row.components.map((b) => b.data.custom_id));
   const rows = r.components.map((row) => row.components.map((b) => b.data.custom_id));
   assert.deepEqual(rows, [
@@ -184,9 +193,63 @@ test('pannelli: palette, pulsanti e limiti Discord', () => {
     ['lstudio:rename', 'lstudio:lock', 'lstudio:limit'],
   ]);
   assert.ok(rows.every((row) => row.length <= 5));
-  assert.ok(JSON.stringify(roomPanel({ id: '42' }, { id: '777' })).includes('<@&777>'));
   assert.ok(ids.every((id) => id.length <= 100));
   assert.deepEqual(r.allowedMentions, { users: ['42'] });
+  const open = roomPanel({ owner: { id: '42' }, guestRole: { id: '777' }, locked: false, limit: 6, guests: 3 });
+  assert.equal(open.embeds[0].data.color, 0x4FC3F7, 'aperta = azzurro');
+  assert.ok(JSON.stringify(open).includes('<@&777>'));
+});
+
+test('formatRoomStatus e isRoomLocked: stato chiaro per il pannello', () => {
+  assert.deepEqual(formatRoomStatus({
+    ownerId: '42', locked: true, limit: 0, guests: 0, guestRoleId: '777',
+  }), {
+    owner: '<@42>',
+    state: '🔒 Chiusa',
+    limit: 'Nessuno',
+    guests: '0 con accesso · <@&777>',
+  });
+  assert.deepEqual(formatRoomStatus({
+    ownerId: '42', locked: false, limit: 6, guests: 3, guestRoleId: '777',
+  }), {
+    owner: '<@42>',
+    state: '🔓 Aperta',
+    limit: '6',
+    guests: '3 con accesso · <@&777>',
+  });
+  assert.equal(formatRoomStatus({ ownerId: '1', locked: true, guests: 2 }).guests, '2 con accesso');
+
+  const closed = roomPanel({ owner: { id: '42' }, guestRole: { id: '777' }, locked: true, limit: 0, guests: 0 });
+  const open = roomPanel({ owner: { id: '42' }, guestRole: { id: '777' }, locked: false, limit: 6, guests: 3 });
+  const names = (p) => Object.fromEntries(p.embeds[0].data.fields.map((f) => [f.name, f.value]));
+  const c = names(closed);
+  assert.equal(c['👑 Proprietario'], '<@42>');
+  assert.equal(c['📡 Stato'], '🔒 Chiusa');
+  assert.equal(c['👥 Limite'], 'Nessuno');
+  assert.equal(c['🎟️ Ospiti'], '0 con accesso · <@&777>');
+  const o = names(open);
+  assert.equal(o['📡 Stato'], '🔓 Aperta');
+  assert.equal(o['👥 Limite'], '6');
+  assert.equal(o['🎟️ Ospiti'], '3 con accesso · <@&777>');
+  const lockBtn = (p) => p.components[1].components.find((b) => b.data.custom_id === 'lstudio:lock');
+  assert.equal(lockBtn(closed).data.label, 'Apri');
+  assert.equal(lockBtn(closed).data.emoji.name, '🔓');
+  assert.equal(lockBtn(open).data.label, 'Chiudi');
+  assert.equal(lockBtn(open).data.emoji.name, '🔒');
+});
+
+test('isRoomLocked legge il Connect di everyone e Egoisti', () => {
+  const deny = new PermissionsBitField(V.Connect);
+  const cache = new Map([
+    ['everyone', { id: 'everyone', deny }],
+    ['p', { id: 'p', deny: new PermissionsBitField(0n) }],
+  ]);
+  assert.equal(isRoomLocked({ cache }, 'everyone', 'p'), true);
+  cache.set('everyone', { id: 'everyone', deny: new PermissionsBitField(0n) });
+  assert.equal(isRoomLocked({ cache }, 'everyone', 'p'), false);
+  cache.set('p', { id: 'p', deny });
+  assert.equal(isRoomLocked({ cache }, 'everyone', 'p'), true);
+  assert.equal(isRoomLocked({ cache: new Map() }, 'everyone', 'p'), false);
 });
 
 test('feature registrata, pannello agganciato a un canale speciale del template', () => {
