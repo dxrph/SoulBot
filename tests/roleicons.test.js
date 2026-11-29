@@ -7,6 +7,7 @@ const {
   ICON_DIR, MAX_BYTES, readIcon, sha256, loadMapping, validateMapping, planRoleIcons, applyPlan, summarize,
 } = require('../src/roleIcons');
 const feature = require('../src/features/roleicons');
+const { planRolePositions } = require('../src/roleSetup');
 const { commands: allCommands } = require('../src/features');
 
 const mapping = loadMapping();
@@ -72,14 +73,14 @@ test('applicare cambia solo l\'icona: mai colore, nome, permessi, posizione', as
   const results = await applyPlan(plan, R, ICON_DIR, { pause: 0 });
   const { applied, failed } = summarize(results);
   assert.equal(failed, 0);
-  assert.equal(applied, mapping.filter((m) => m.apply !== false).length);
+  assert.equal(applied, mapping.length);
   for (const m of mapping) {
     for (const e of R[m.key].edits) {
       assert.deepEqual(Object.keys(e).sort(), ['icon', 'reason']);
       assert.ok(Buffer.isBuffer(e.icon));
     }
   }
-  assert.equal(R.player.edits.length, 0); // Egoisti: esclusa di default
+  assert.equal(R.player.edits.length, 1); // Egoisti: ora inclusa
 });
 
 test('un errore di permessi ferma il giro, un altro errore no', async () => {
@@ -114,4 +115,30 @@ test('nessun segreto nei file nuovi', () => {
 test('un hash diverso (file corrotto) viene segnalato', () => {
   const bad = [{ ...mapping[0], sha256: '0'.repeat(64) }];
   assert.ok(validateMapping(bad, keys).some((p) => p.includes('hash')));
+});
+
+test('Egoisti, Scouter e Hunters hanno l\'icona accesa nel mapping', () => {
+  for (const k of ['player', 'live', 'lfg']) assert.notEqual(mapping.find((m) => m.key === k).apply, false, k);
+  assert.ok(mapping.every((m) => m.apply !== false));
+});
+
+test('ordine ruoli: Scouter, Hunters, Egoisti stanno sotto livelli, Dominio Espanso e interessi', () => {
+  const order = roles.map((r) => r.key);
+  const low = ['live', 'lfg', 'player'];
+  const high = roles.filter((r) => r.level || r.group === 'interest' || r.key === 'domain').map((r) => r.key);
+  for (const h of high) for (const l of low) assert.ok(order.indexOf(h) < order.indexOf(l), `${h} sopra ${l}`);
+  assert.deepEqual(order.slice(-3), low);
+  // le icone per rank e staff restano sopra
+  for (const k of ['owner', 'admin', 'mod', 'streamer', 'eternus', 'muted']) assert.ok(order.indexOf(k) < order.indexOf('lvl_genin'), k);
+});
+
+test('/add-tools: le posizioni pianificate mettono Egoisti sotto tutti gli altri ruoli del template', () => {
+  const byKey = Object.fromEntries(roles.map((r, i) => [r.key, { id: r.key, managed: false, position: i + 1 }]));
+  const planned = planRolePositions(roles.map((r) => r.key), byKey, 100);
+  const pos = Object.fromEntries(planned.map((p) => [p.role, p.position]));
+  assert.equal(planned.length, roles.length);
+  assert.equal(new Set(planned.map((p) => p.position)).size, roles.length);
+  assert.equal(Math.min(...Object.values(pos)), pos.player);
+  assert.ok(pos.lvl_kage > pos.live && pos.anime_jjk > pos.lfg && pos.domain > pos.player);
+  assert.ok(pos.owner > pos.lvl_genin && pos.eternus > pos.lvl_genin);
 });

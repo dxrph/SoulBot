@@ -65,10 +65,7 @@ const roles = [
   { key: 'na', name: 'NA · East Blue', color: 0x2ECC71, group: 'region', old: ['🗽 New World (NA)'] },
   { key: 'asia', name: 'Asia · Grand Line', color: 0xC77DFF, group: 'region', old: ['🏯 Far East (Asia)'] },
 
-  // Base and utility
-  { key: 'player', name: 'Egoisti', color: 0x4FC3F7, old: ['🔥 Egoisti', '🔥 Soulbound'] },
-  { key: 'live', name: 'Scouter', color: 0xE11D2A, group: 'extra', old: ['🔴 Notifiche Live'] },
-  { key: 'lfg', name: 'Hunters', color: 0x7C4DFF, group: 'extra', old: ['🐺 Cerco Squadra', '🐺 Hunting for Party'] },
+  // Utility
   { key: 'muted', name: 'Sigillato', color: 0x607D8B, old: ['🔇 Silenziato', '🔇 Silenced by the Void'] },
 
   // NEW: level rewards (XP from chat and voice). level = minimum level; the bot keeps only the highest one.
@@ -92,6 +89,13 @@ const roles = [
   { key: 'anime_db', name: 'Dragon Ball', color: 0xF1C40F, group: 'interest' },
   { key: 'anime_opm', name: 'One Punch Man', color: 0x90A4AE, group: 'interest' },
   { key: 'anime_dn', name: 'Death Note', color: 0x607D8B, group: 'interest' },
+
+  // Base and opt-in roles, kept at the BOTTOM of the template on purpose: Discord shows only the icon (and the name
+  // colour) of the highest role that has one, so these must sit below levels, Dominio Espanso and the interests
+  // or they would hide the Genin..Kage and anime icons. Scouter and Hunters go above Egoisti (specific beats generic).
+  { key: 'live', name: 'Scouter', color: 0xE11D2A, group: 'extra', old: ['🔴 Notifiche Live'] },
+  { key: 'lfg', name: 'Hunters', color: 0x7C4DFF, group: 'extra', old: ['🐺 Cerco Squadra', '🐺 Hunting for Party'] },
+  { key: 'player', name: 'Egoisti', color: 0x4FC3F7, old: ['🔥 Egoisti', '🔥 Soulbound'] },
 ];
 
 // vis: 'public' = everyone, 'member' = Egoisti only, 'staff' = staff only
