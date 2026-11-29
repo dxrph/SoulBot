@@ -33,10 +33,11 @@ Il bot del server Discord di **[ONYZUK4](https://twitch.tv/onyzuk4)**: il posto 
 - Canali per chiacchierare, condividere le clip della live e proporre idee per le prossime live
 - Stanza vocale **📺 Guardiamo la Live** per vedere lo stream insieme
 - Ruoli supporter: **💎 VIP della Live** e **💜 Sub**
-- Pannello `🎭┃ruoli` con quattro pulsanti (Rank, Region, Heroes, Pings) e `/profilo` per cambiare il profilo da qualsiasi canale
+- Pannello `🎭┃ruoli` (rank Deadlock, eroi main, notifiche Scouter/Hunters, interessi anime) con i pulsanti **I miei ruoli** e **Resetta**, e `/profilo` da qualsiasi canale. La regione di gioco non si sceglie più dal pannello
 
 ## 🎮 Giocare con ONYZUK4
 - **⚔️ THE BATTLEFIELD**: stanze vocali Ranked, Casual, Duo e Trio che restano sempre con esattamente una stanza vuota per tipo, più `➕ Create Room` per crearsi una stanza propria, con un **pannello di controllo** nella chat della stanza (rinomina, blocca/sblocca, limite, passa la stanza; massimo 2 cambi di nome ogni 10 minuti)
+- **🎙️ STUDIO LIVE**: `🔴 Live Onyzuka` (la vedono tutti, entra solo lo staff), `🎧 Sala Streamer` (nascosta, solo ruolo **Streamer** e staff) e il pannello `🎛️┃crea-stanza-live`. Chi ha il ruolo **Streamer** (dato a mano da ONYZUK4) preme **Crea la tua stanza**, sceglie il nome nel modulo e il bot crea la stanza `🎥 nome` (chiusa) e un ruolo temporaneo `Ospite · nome` (nessun permesso, solo accesso a quella stanza). Il pannello della stanza mostra in tempo reale proprietario, stato (Aperta/Chiusa), limite e numero di ospiti. Comandi: **Dai accesso** / **Togli accesso**, **Caccia**, **Rinomina**, **Apri** o **Chiudi** (l'etichetta cambia in base allo stato), **Limite**. Stanza e ruolo si cancellano da soli quando la stanza resta vuota (20 secondi di tolleranza; 3 minuti se nessuno entra) e all'avvio del bot. Impostazioni in `settings.liveRooms`
 - **Cerco squadra**: scrivi per esempio `ranked oracle need 2` e il bot crea la card del gruppo, oppure usa `/lfg`
 - Rank verificati: da Emissary in su serve `/verifica-rank` con uno screenshot, e lo staff approva da `📥┃rank-queue`
 - Inviti al gioco (`🎟️┃invito-al-gioco`), patch notes ufficiali in inglese e tradotte in italiano, forum con le guide degli eroi e delle build (`/sync-guides`)
@@ -51,7 +52,7 @@ Il bot del server Discord di **[ONYZUK4](https://twitch.tv/onyzuk4)**: il posto 
 ## ⚙️ Comandi per il proprietario
 - `/setup-server`: cancella tutto e ricostruisce il server da zero (chiede conferma)
 - `/add-tools`: aggiorna il server allo schema nuovo, rinomina i ruoli e i canali vecchi (i membri tengono i loro ruoli), crea quello che manca e non cancella niente
-- `/refresh-panels`: ripubblica tutti i pannelli con la grafica aggiornata
+- `/refresh-panels`: aggiorna i pannelli già pubblicati (li modifica, non ne crea di doppi)
 - `/carica-suoni`: carica suoni nella soundboard, da un allegato o da tutti i file della cartella `sounds/`
 
 `/add-tools` toglie anche il permesso "Menziona @everyone" al ruolo everyone (solo quello, il resto non cambia).

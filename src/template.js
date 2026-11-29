@@ -1,7 +1,8 @@
 // ONYZUK4 community server: the Discord home of twitch.tv/onyzuk4.
 // Edit names, colors, channels and social links here only.
 //
-// role.group  -> 'rank' | 'region' | 'extra': shown in the self-assign menus of the roles channel
+// role.group  -> 'rank' | 'extra' | 'interest': shown in the self-assign menus of the roles channel
+// 'region' is kept on the existing EU/NA/Asia roles but is no longer offered in the panel
 // channel.special -> channel used by a bot feature (looked up by exact name, so keep names in sync)
 // old -> previous name(s): /add-tools renames an existing role, category or channel instead of making a copy
 
@@ -40,6 +41,9 @@ const roles = [
   { key: 'vip', name: 'Ace', color: 0xC77DFF, hoist: true, old: ['💎 VIP della Live'] },
   { key: 'sub', name: 'Nakama', color: 0x7C4DFF, hoist: true, old: ['💜 Sub'] },
 
+  // NEW: streamers allowed to open their own live voice room (given by hand by ONYZUK4 / admins). No permissions of its own.
+  { key: 'streamer', name: 'Streamer', color: 0x26C6DA, hoist: true },
+
   // Ranks (highest first) — official Deadlock ladder (Beta Season 2, July 2026)
   { key: 'eternus', name: 'Eternus', color: 0xC77DFF, hoist: true, group: 'rank', verify: true, old: ['🌌 Eternus'] },
   { key: 'ascendant', name: 'Ascendant', color: 0xB388FF, hoist: true, group: 'rank', verify: true, old: ['🪽 Ascendant'] },
@@ -76,6 +80,18 @@ const roles = [
 
   // NEW: temporary role for whoever is in 📺 Guardiamo la Live while ONYZUK4 is live (removed at the end)
   { key: 'domain', name: 'Dominio Espanso', color: 0x7C4DFF },
+
+  // Anime interests (self-assign in the roles panel). Created by /add-tools; nothing is deleted.
+  { key: 'anime_jjk', name: 'Jujutsu Kaisen', color: 0x7C4DFF, group: 'interest' },
+  { key: 'anime_naruto', name: 'Naruto', color: 0xFFD54F, group: 'interest' },
+  { key: 'anime_onepiece', name: 'One Piece', color: 0xE11D2A, group: 'interest' },
+  { key: 'anime_bleach', name: 'Bleach', color: 0xE67E22, group: 'interest' },
+  { key: 'anime_hxh', name: 'Hunter x Hunter', color: 0x2ECC71, group: 'interest' },
+  { key: 'anime_csm', name: 'Chainsaw Man', color: 0xC77DFF, group: 'interest' },
+  { key: 'anime_aot', name: 'Attack on Titan', color: 0xBCAAA4, group: 'interest' },
+  { key: 'anime_db', name: 'Dragon Ball', color: 0xF1C40F, group: 'interest' },
+  { key: 'anime_opm', name: 'One Punch Man', color: 0x90A4AE, group: 'interest' },
+  { key: 'anime_dn', name: 'Death Note', color: 0x607D8B, group: 'interest' },
 ];
 
 // vis: 'public' = everyone, 'member' = Egoisti only, 'staff' = staff only
@@ -108,6 +124,18 @@ const categories = [
       { name: '🔴┃live-ora', type: 'text', readOnly: true, special: 'live' },
       { name: '🔗┃social', type: 'text', readOnly: true, special: 'socials' },
       { name: '📅┃programma', type: 'text', readOnly: true, special: 'schedule' },
+    ],
+  },
+  {
+    // NEW: live studio. Rooms where only ONYZUK4, staff and permitted streamers can speak.
+    // private      -> visible to every member but only staff can join (ONYZUK4's own room)
+    // streamerOnly -> hidden from everyone except the Streamer role and staff
+    // studio: true -> the bot creates / deletes the temporary rooms of the Streamer role in this category
+    name: '🎙️ STUDIO LIVE', vis: 'member', studio: true,
+    channels: [
+      { name: '🎛️┃crea-stanza-live', type: 'text', readOnly: true, streamerOnly: true, special: 'livepanel' },
+      { name: '🔴 Live Onyzuka', type: 'voice', private: true },
+      { name: '🎧 Sala Streamer', type: 'voice', streamerOnly: true },
     ],
   },
   {
@@ -247,6 +275,21 @@ const settings = {
     answerSeconds: 90,
     xp: 30,
     quietHours: [1, 11], // no quiz from 01:00 to 10:59 (Brussels)
+  },
+  liveRooms: {
+    enabled: true, // 🎛️┃crea-stanza-live: streamers open their own temporary voice room
+    prefix: '🎥 ', // temporary rooms start with this (the fixed rooms use other emoji, so they are never touched)
+    maxRooms: 8, // open rooms at the same time
+    maxNameLength: 40,
+    graceSeconds: 20, // an empty room closes after this (a dropped connection does not kill it)
+    neverJoinedSeconds: 180, // a room nobody entered closes after this
+    createCooldownSeconds: 30,
+    // Every room gets its own temporary role (no permissions, not hoisted) that the owner hands out to guests.
+    // The prefix is how the bot recognises them: roles that do not start with it are never touched.
+    rolePrefix: 'Ospite · ',
+    roleColor: 0x4FC3F7,
+    maxServerRoles: 240, // Discord allows 250 roles: above this no guest role is made (the room still works with 'Invita')
+    roleMinAgeSeconds: 120, // the orphan sweep never touches a role younger than this
   },
   reminders: {
     enabled: true, // DM to Scouter members before a Discord scheduled event

@@ -1,5 +1,5 @@
 const { AuditLogEvent } = require('discord.js');
-const { roles: roleDefs } = require('../template');
+const { roles: roleDefs, settings } = require('../template');
 const { channelByKey, logEvent } = require('../util');
 const store = require('../store');
 
@@ -9,9 +9,11 @@ const GREY = 0x95a5a6;
 const BLUE = 0x4FC3F7;
 const PURPLE = 0x7C4DFF;
 
-// Self-assigned roles (free ranks, regions, notifications, heroes) change all the time: not logged
+// Self-assigned roles (free ranks, notifications, interests, heroes) change all the time: not logged
 const SELF_ASSIGN = new Set(roleDefs.filter((r) => r.group && !r.verify).map((r) => r.name));
+// ...and so do the guest roles of the live rooms (temporary, one per room)
 const quietRole = (guild, role) => SELF_ASSIGN.has(role.name)
+  || role.name.startsWith(settings.liveRooms.rolePrefix)
   || Object.values(store.getHeroRoles(guild.id)).includes(role.id);
 
 // Most recent audit-log entry of a type that targets this user (to find out who kicked/banned)
