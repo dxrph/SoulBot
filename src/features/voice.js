@@ -5,23 +5,18 @@ const {
 const { channelByKey, mergeOw, roleMap } = require('../util');
 const { palette, withFooter, baseEmbed } = require('../style');
 const { rateGuard } = require('../rateGuard');
+const { TEMP_PREFIX, GROUPS, numberOf, applyVoiceLayout, parentIdsToLayout } = require('../voiceLayout');
 
 // ---- join-to-create rooms -------------------------------------------------------------------
 // Temp rooms are the voice channels whose name starts with this prefix (or that were created this session)
-const PREFIX = '🔊 ';
+const PREFIX = TEMP_PREFIX;
 const temp = new Set();
 const isTemp = (ch) => ch && (temp.has(ch.id) || ch.name.startsWith(PREFIX));
 
 // ---- self-balancing match rooms -------------------------------------------------------------
 // Each group always keeps exactly one empty room: when the last empty one gets a player a new
 // one appears, and when extra empty ones pile up they are removed. Rooms with players are never touched.
-const GROUPS = [
-  { prefix: '🏆 Ranked', limit: 6 },
-  { prefix: '🎲 Casual', limit: 6 },
-  { prefix: '👥 Duo', limit: 2 },
-  { prefix: '👥 Trio', limit: 3 },
-];
-const numberOf = (name) => Number(name.match(/\s(\d+)\s/)?.[1] ?? 0);
+// After create/delete, rooms are re-laid out so a new one sits with its group and 🌙 AFK stays last.
 const roomsOf = (guild, g) => guild.channels.cache
   .filter((c) => c.type === ChannelType.GuildVoice && c.name.startsWith(`${g.prefix} `))
   .sort((a, b) => a.rawPosition - b.rawPosition);
@@ -57,6 +52,16 @@ async function balanceNow(guild) {
       const sorted = empty.sort((a, b) => numberOf(a.name) - numberOf(b.name));
       for (const extra of sorted.slice(1)) await extra.delete('Too many empty rooms').catch(() => {});
     }
+  }
+  await relayout(guild);
+}
+
+async function relayout(guild) {
+  const hub = channelByKey(guild, 'create');
+  for (const parentId of parentIdsToLayout(guild.channels.cache.values(), hub)) {
+    await applyVoiceLayout(guild, parentId, {
+      hubId: hub?.parentId === parentId ? hub.id : undefined,
+    }).catch(console.error);
   }
 }
 
@@ -202,6 +207,7 @@ function init(client) {
         temp.add(room.id);
         try {
           await newS.setChannel(room);
+          await relayout(guild);
           await room.send(roomPanel(newS.member)).catch(() => {});
         } catch {
           await room.delete().catch(() => {});
