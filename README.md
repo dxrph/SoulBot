@@ -37,6 +37,7 @@ Il bot del server Discord di **[ONYZUK4](https://twitch.tv/onyzuk4)**: il posto 
 
 ## 🎮 Giocare con ONYZUK4
 - **⚔️ THE BATTLEFIELD**: stanze vocali Ranked, Casual, Duo e Trio che restano sempre con esattamente una stanza vuota per tipo, più `➕ Create Room` per crearsi una stanza propria, con un **pannello di controllo** nella chat della stanza (rinomina, blocca/sblocca, limite, passa la stanza; massimo 2 cambi di nome ogni 10 minuti)
+- **🎙️ STUDIO LIVE**: `🔴 Live Onyzuka` (la vedono tutti, entra solo lo staff), `🎧 Sala Streamer` (nascosta, solo ruolo **Streamer** e staff) e il pannello `🎛️┃crea-stanza-live`. Chi ha il ruolo **Streamer** (dato a mano da ONYZUK4) preme **Crea la tua stanza**, sceglie il nome nel modulo e il bot crea la stanza `🎥 nome` (chiusa: entra chi invita). Comandi nella chat della stanza: rinomina, apri/chiudi, limite, invita, caccia. Si cancella da sola quando resta vuota (20 secondi di tolleranza; 3 minuti se nessuno entra) e all'avvio del bot. Impostazioni in `settings.liveRooms`
 - **Cerco squadra**: scrivi per esempio `ranked oracle need 2` e il bot crea la card del gruppo, oppure usa `/lfg`
 - Rank verificati: da Emissary in su serve `/verifica-rank` con uno screenshot, e lo staff approva da `📥┃rank-queue`
 - Inviti al gioco (`🎟️┃invito-al-gioco`), patch notes ufficiali in inglese e tradotte in italiano, forum con le guide degli eroi e delle build (`/sync-guides`)

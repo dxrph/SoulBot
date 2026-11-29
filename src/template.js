@@ -41,6 +41,9 @@ const roles = [
   { key: 'vip', name: 'Ace', color: 0xC77DFF, hoist: true, old: ['💎 VIP della Live'] },
   { key: 'sub', name: 'Nakama', color: 0x7C4DFF, hoist: true, old: ['💜 Sub'] },
 
+  // NEW: streamers allowed to open their own live voice room (given by hand by ONYZUK4 / admins). No permissions of its own.
+  { key: 'streamer', name: 'Streamer', color: 0x26C6DA, hoist: true },
+
   // Ranks (highest first) — official Deadlock ladder (Beta Season 2, July 2026)
   { key: 'eternus', name: 'Eternus', color: 0xC77DFF, hoist: true, group: 'rank', verify: true, old: ['🌌 Eternus'] },
   { key: 'ascendant', name: 'Ascendant', color: 0xB388FF, hoist: true, group: 'rank', verify: true, old: ['🪽 Ascendant'] },
@@ -121,6 +124,18 @@ const categories = [
       { name: '🔴┃live-ora', type: 'text', readOnly: true, special: 'live' },
       { name: '🔗┃social', type: 'text', readOnly: true, special: 'socials' },
       { name: '📅┃programma', type: 'text', readOnly: true, special: 'schedule' },
+    ],
+  },
+  {
+    // NEW: live studio. Rooms where only ONYZUK4, staff and permitted streamers can speak.
+    // private      -> visible to every member but only staff can join (ONYZUK4's own room)
+    // streamerOnly -> hidden from everyone except the Streamer role and staff
+    // studio: true -> the bot creates / deletes the temporary rooms of the Streamer role in this category
+    name: '🎙️ STUDIO LIVE', vis: 'member', studio: true,
+    channels: [
+      { name: '🎛️┃crea-stanza-live', type: 'text', readOnly: true, streamerOnly: true, special: 'livepanel' },
+      { name: '🔴 Live Onyzuka', type: 'voice', private: true },
+      { name: '🎧 Sala Streamer', type: 'voice', streamerOnly: true },
     ],
   },
   {
@@ -260,6 +275,15 @@ const settings = {
     answerSeconds: 90,
     xp: 30,
     quietHours: [1, 11], // no quiz from 01:00 to 10:59 (Brussels)
+  },
+  liveRooms: {
+    enabled: true, // 🎛️┃crea-stanza-live: streamers open their own temporary voice room
+    prefix: '🎥 ', // temporary rooms start with this (the fixed rooms use other emoji, so they are never touched)
+    maxRooms: 8, // open rooms at the same time
+    maxNameLength: 40,
+    graceSeconds: 20, // an empty room closes after this (a dropped connection does not kill it)
+    neverJoinedSeconds: 180, // a room nobody entered closes after this
+    createCooldownSeconds: 30,
   },
   reminders: {
     enabled: true, // DM to Scouter members before a Discord scheduled event
