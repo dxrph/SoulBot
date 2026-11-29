@@ -48,16 +48,46 @@ function ownerOf(overwrites) {
 // Starting permissions of a new room: copy of the category's, closed to Egoisti, full control for the owner.
 // Staff keep their own role overwrites (Connect) from the category, so they can always join.
 function roomOverwrites({
-  parentOverwrites, everyoneId, playerId, ownerId,
+  parentOverwrites, everyoneId, playerId, ownerId, guestRoleId,
 }) {
   return mergeOw([
     ...parentOverwrites,
     { id: everyoneId, deny: [V.Connect] },
     ...(playerId ? [{ id: playerId, deny: [V.Connect] }] : []),
+    ...(guestRoleId ? [{ id: guestRoleId, allow: [V.ViewChannel, V.Connect, V.Speak, V.Stream] }] : []),
     { id: ownerId, allow: [V.ViewChannel, V.Connect, V.Speak, V.Stream, V.ManageChannels, V.MoveMembers, V.MuteMembers] },
   ]);
 }
 
+// ---- guest roles ------------------------------------------------------------------------------
+const guestRoleName = (prefix, roomName) => `${prefix}${roomName}`.slice(0, 100);
+
+// The guest role of a room = the role overwrite on it whose role carries the guest prefix
+// (no mapping is stored: the overwrite on the room is the link, so it survives restarts)
+function findGuestRoleId(overwrites, roleById, prefix) {
+  for (const o of overwrites) {
+    if (o.type !== 0) continue;
+    const role = roleById(o.id);
+    if (role && !role.managed && role.name.startsWith(prefix)) return role.id;
+  }
+  return null;
+}
+
+// Guest roles nobody points to any more. Deliberately strict: only roles that start with the prefix,
+// are not managed, have no permissions, are not hoisted, sit under the bot and are not brand new.
+function orphanGuestRoles(roleList, usedIds, {
+  prefix, botPosition, now = Date.now(), minAgeMs = 120_000,
+}) {
+  return roleList.filter((r) => r.name.startsWith(prefix)
+    && !r.managed
+    && !r.hoist
+    && BigInt(r.permissionsBitfield ?? 0) === 0n
+    && r.position < botPosition
+    && !usedIds.has(r.id)
+    && now - r.createdTimestamp >= minAgeMs).map((r) => r.id);
+}
+
 module.exports = {
+  guestRoleName, findGuestRoleId, orphanGuestRoles,
   sanitizeRoomName, fallbackName, parseLimit, roomChannelName, isLiveRoom, canCreateRoom, ownerOf, roomOverwrites,
 };

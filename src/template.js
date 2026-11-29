@@ -284,6 +284,12 @@ const settings = {
     graceSeconds: 20, // an empty room closes after this (a dropped connection does not kill it)
     neverJoinedSeconds: 180, // a room nobody entered closes after this
     createCooldownSeconds: 30,
+    // Every room gets its own temporary role (no permissions, not hoisted) that the owner hands out to guests.
+    // The prefix is how the bot recognises them: roles that do not start with it are never touched.
+    rolePrefix: 'Ospite · ',
+    roleColor: 0x4FC3F7,
+    maxServerRoles: 240, // Discord allows 250 roles: above this no guest role is made (the room still works with 'Invita')
+    roleMinAgeSeconds: 120, // the orphan sweep never touches a role younger than this
   },
   reminders: {
     enabled: true, // DM to Scouter members before a Discord scheduled event
