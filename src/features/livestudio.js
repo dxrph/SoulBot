@@ -9,8 +9,10 @@ const { categories, settings } = require('../template');
 const { roleMap, channelByKey, isStaff } = require('../util');
 const { palette, withFooter, baseEmbed } = require('../style');
 const { rateGuard } = require('../rateGuard');
+const { roleColors } = require('../roleSetup');
 const {
   sanitizeRoomName, fallbackName, parseLimit, roomChannelName, isLiveRoom, canCreateRoom, ownerOf, roomOverwrites,
+  guestRoleName, findGuestRoleId, orphanGuestRoles,
 } = require('../liveRooms');
 
 const CFG = settings.liveRooms;
@@ -34,6 +36,30 @@ const canCreate = (member, R) => canCreateRoom({
   isAdmin: member.permissions.has(V.Administrator),
 });
 
+// Guest role of a room (temporary role the owner hands out). Found through the overwrite on the room.
+const guestRoleId = (guild, room) => findGuestRoleId(room.permissionOverwrites.cache.values(), (id) => guild.roles.cache.get(id), CFG.rolePrefix);
+
+// Deletes guest roles that no live room points to. Never touches a role without the prefix.
+async function sweepRoles(guild) {
+  if (creating.size) return; // a role may exist a moment before its room does
+  const me = guild.members.me;
+  if (!me) return;
+  await guild.roles.fetch().catch(() => {});
+  const used = new Set([...liveRooms(guild).values()].map((r) => guestRoleId(guild, r)).filter(Boolean));
+  const orphans = orphanGuestRoles([...guild.roles.cache.values()], used, {
+    prefix: CFG.rolePrefix, botPosition: me.roles.highest.position, minAgeMs: CFG.roleMinAgeSeconds * 1000,
+  });
+  for (const id of orphans) await guild.roles.delete(id, 'Ruolo ospite di una stanza live chiusa').catch(() => {});
+}
+
+// Deletes a room together with its guest role
+async function deleteRoom(guild, room, reason) {
+  const roleId = guestRoleId(guild, room);
+  renames.forget(room.id);
+  await room.delete(reason).catch(() => {});
+  if (roleId) await guild.roles.delete(roleId, reason).catch(() => {});
+}
+
 // ---- panels -----------------------------------------------------------------------------------
 function studioPanel() {
   return {
@@ -43,9 +69,10 @@ function studioPanel() {
         'Fai live o giochi con gli amici? Apri la tua stanza vocale con un click.\n\n' +
         '**1.** Premi **Crea la tua stanza** e scegli il nome (e, se vuoi, il limite di persone).\n' +
         '**2.** Il bot ti sposta dentro, se sei già in una vocale. Altrimenti entra dal link che ti manda.\n' +
-        '**3.** Nella chat della stanza trovi i comandi: rinomina, apri/chiudi, limite, invita, caccia.\n' +
-        '**4.** Quando esci e resta vuota, la stanza si chiude da sola.\n\n' +
-        '🔒 La stanza nasce **chiusa**: entra solo chi inviti (e lo staff). La puoi aprire a tutti quando vuoi.\n' +
+        '**3.** Il bot crea anche un ruolo **Ospite** per la tua stanza: con **Dai accesso** lo dai a chi deve entrare, con **Togli accesso** lo ritiri.\n' +
+        '**4.** Nella chat della stanza trovi anche rinomina, apri/chiudi, limite e caccia.\n' +
+        '**5.** Quando esci e resta vuota, la stanza e il suo ruolo spariscono da soli.\n\n' +
+        '🔒 La stanza nasce **chiusa**: entra solo chi ha il ruolo Ospite (e lo staff). La puoi aprire a tutti quando vuoi.\n' +
         '*Serve il ruolo **Streamer**: chiedilo a ONYZUK4.*',
       ))],
     components: [new ActionRowBuilder().addComponents(
@@ -54,7 +81,8 @@ function studioPanel() {
   };
 }
 
-function roomPanel(owner) {
+function roomPanel(owner, guestRole = null) {
+  const guest = guestRole ? `<@&${guestRole.id}>` : 'il ruolo Ospite';
   return {
     content: `<@${owner.id}>`,
     allowedMentions: { users: [owner.id] },
@@ -62,16 +90,22 @@ function roomPanel(owner) {
       .setTitle('🎛️ Il tuo studio')
       .setDescription(
         `La stanza è tua, <@${owner.id}>. Solo tu (e lo staff) puoi usare i pulsanti.\n` +
-        '✏️ **Rinomina** · 🔓 **Apri/Chiudi** · 👥 **Limite** · ➕ **Invita** · 🚪 **Caccia**\n' +
-        '*Nasce chiusa: invita chi vuoi in stanza. Si chiude da sola quando resta vuota.*',
+        `🎟️ Chi ha ${guest} può entrare. Usa **Dai accesso** per darlo a chi vuoi e **Togli accesso** per ritirarlo.\n` +
+        '✏️ **Rinomina** · 🔓 **Apri/Chiudi** · 👥 **Limite** · 🚪 **Caccia**\n' +
+        '*Nasce chiusa. Quando resta vuota, la stanza e il ruolo si cancellano da soli.*',
       ))],
-    components: [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('lstudio:rename').setLabel('Rinomina').setEmoji('✏️').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId('lstudio:lock').setLabel('Apri/Chiudi').setEmoji('🔓').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId('lstudio:limit').setLabel('Limite').setEmoji('👥').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId('lstudio:invite').setLabel('Invita').setEmoji('➕').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId('lstudio:kick').setLabel('Caccia').setEmoji('🚪').setStyle(ButtonStyle.Danger),
-    )],
+    components: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('lstudio:grant').setLabel('Dai accesso').setEmoji('🎟️').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('lstudio:revoke').setLabel('Togli accesso').setEmoji('🚫').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('lstudio:kick').setLabel('Caccia').setEmoji('🚪').setStyle(ButtonStyle.Danger),
+      ),
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('lstudio:rename').setLabel('Rinomina').setEmoji('✏️').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('lstudio:lock').setLabel('Apri/Chiudi').setEmoji('🔓').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('lstudio:limit').setLabel('Limite').setEmoji('👥').setStyle(ButtonStyle.Secondary),
+      ),
+    ],
   };
 }
 
@@ -88,8 +122,7 @@ function scheduleDelete(guild, room, seconds) {
     timers.delete(room.id);
     const ch = guild.channels.cache.get(room.id);
     if (!ch || !isRoom(guild, ch) || ch.members.size > 0) return;
-    renames.forget(ch.id);
-    await ch.delete('Stanza live vuota').catch(() => {});
+    await deleteRoom(guild, ch, 'Stanza live vuota');
   }, seconds * 1000);
   t.unref?.();
   timers.set(room.id, t);
@@ -136,6 +169,14 @@ async function createSubmit(i) {
   try {
     const name = sanitizeRoomName(i.fields.getTextInputValue('name'), CFG.maxNameLength) || fallbackName(i.member.displayName, CFG.maxNameLength);
     creations.hit(i.user.id);
+    // temporary guest role for this room: no permissions, not hoisted (new roles land under the bot)
+    let guestRole = null;
+    if (i.guild.roles.cache.size < CFG.maxServerRoles) {
+      guestRole = await i.guild.roles.create({
+        name: guestRoleName(CFG.rolePrefix, name), ...roleColors(CFG.roleColor), hoist: false, mentionable: false, permissions: [],
+        reason: `Ruolo ospite della stanza live di ${i.user.tag}`,
+      }).catch((err) => { console.error(err); return null; });
+    }
     const room = await i.guild.channels.create({
       name: roomChannelName(CFG.prefix, name),
       type: ChannelType.GuildVoice,
@@ -147,15 +188,19 @@ async function createSubmit(i) {
         everyoneId: i.guild.roles.everyone.id,
         playerId: R.player?.id,
         ownerId: i.user.id,
+        guestRoleId: guestRole?.id,
       }),
+    }).catch(async (err) => {
+      if (guestRole) await i.guild.roles.delete(guestRole.id, 'Stanza non creata').catch(() => {});
+      throw err;
     });
     scheduleDelete(i.guild, room, CFG.neverJoinedSeconds); // cancelled as soon as someone joins
     let moved = false;
     if (i.member.voice?.channelId) moved = await i.member.voice.setChannel(room).then(() => true, () => false);
-    await room.send(roomPanel(i.member)).catch(() => {});
+    await room.send(roomPanel(i.member, guestRole)).catch(() => {});
     await i.editReply(moved
-      ? `🎙️ Stanza **${name}** pronta, ti ho spostato dentro. I comandi sono nella chat della stanza.`
-      : `🎙️ Stanza **${name}** pronta: entra da qui <#${room.id}> entro ${Math.round(CFG.neverJoinedSeconds / 60)} minuti, altrimenti si chiude. I comandi sono nella chat della stanza.`);
+      ? `🎙️ Stanza **${name}** pronta, ti ho spostato dentro. I comandi sono nella chat della stanza.${guestRole ? ` Il ruolo per gli ospiti è <@&${guestRole.id}>.` : ''}`
+      : `🎙️ Stanza **${name}** pronta: entra da qui <#${room.id}> entro ${Math.round(CFG.neverJoinedSeconds / 60)} minuti, altrimenti si chiude. I comandi sono nella chat della stanza.${guestRole ? ` Il ruolo per gli ospiti è <@&${guestRole.id}>.` : ''}`);
   } catch (err) {
     console.error(err);
     await i.editReply('Non sono riuscito a creare la stanza, riprova tra poco.').catch(() => {});
@@ -182,6 +227,8 @@ async function renameSubmit(i, room) {
   if (!name) return ephemeral(i, 'Un nome vuoto? Nemmeno Mahito è così senza forma.');
   renames.hit(room.id);
   await room.setName(roomChannelName(CFG.prefix, name), `Rinominata da ${i.user.tag}`);
+  const roleId = guestRoleId(i.guild, room);
+  if (roleId) await i.guild.roles.cache.get(roleId)?.setName(guestRoleName(CFG.rolePrefix, name), 'Stanza rinominata').catch(() => {});
   return ephemeral(i, `Fatto: la stanza ora si chiama **${name}**.`);
 }
 
@@ -191,10 +238,15 @@ async function toggleLock(i, room) {
   const locked = targets.some((r) => room.permissionOverwrites.cache.get(r.id)?.deny.has(V.Connect));
   for (const r of targets) await room.permissionOverwrites.edit(r, { Connect: locked ? null : false });
   if (!locked) {
-    // who is already inside can come back after a disconnect
-    for (const m of room.members.values()) await room.permissionOverwrites.edit(m.id, { Connect: true }).catch(() => {});
+    // who is already inside keeps the way back after a disconnect: they get the guest role
+    const roleId = guestRoleId(i.guild, room);
+    for (const m of room.members.values()) {
+      if (m.user.bot) continue;
+      if (roleId) await m.roles.add(roleId, 'Era nella stanza quando è stata chiusa').catch(() => {});
+      else await room.permissionOverwrites.edit(m.id, { Connect: true }).catch(() => {});
+    }
   }
-  return ephemeral(i, locked ? '🔓 Stanza aperta: entra chiunque abbia il ruolo Egoisti.' : '🔒 Stanza chiusa: entra solo chi hai invitato (e lo staff).');
+  return ephemeral(i, locked ? '🔓 Stanza aperta: entra chiunque abbia il ruolo Egoisti.' : '🔒 Stanza chiusa: entra solo chi ha il ruolo Ospite (e lo staff). Chi è già dentro lo ha ricevuto.');
 }
 
 const limitModal = () => new ModalBuilder().setCustomId('lstudio:limit-modal').setTitle('Limite di persone')
@@ -218,12 +270,31 @@ const pickUser = (i, customId, content, placeholder) => i.reply({
   flags: MessageFlags.Ephemeral,
 });
 
-async function inviteSubmit(i, room) {
+async function grantSubmit(i, room) {
   const targetId = i.values[0];
-  const target = i.users?.get(targetId);
-  if (!target || target.bot) return i.update({ content: 'Scegli una persona, non un bot.', components: [] });
-  await room.permissionOverwrites.edit(targetId, { ViewChannel: true, Connect: true, Speak: true });
-  return i.update({ content: `➕ <@${targetId}> può entrare in <#${room.id}>. Mandagli il link!`, components: [] });
+  const target = await i.guild.members.fetch(targetId).catch(() => null); // fetched: the select menu may carry a raw member
+  if (!target || target.user.bot) return i.update({ content: 'Scegli una persona del server, non un bot.', components: [] });
+  const roleId = guestRoleId(i.guild, room);
+  // a "Caccia" is a member overwrite that beats the role: lift it
+  if (room.permissionOverwrites.cache.get(targetId)?.deny.has(V.Connect)) await room.permissionOverwrites.edit(targetId, { Connect: null }).catch(() => {});
+  if (roleId) await target.roles.add(roleId, `Accesso dato da ${i.user.tag}`);
+  else await room.permissionOverwrites.edit(targetId, { ViewChannel: true, Connect: true, Speak: true }); // no guest role (role limit reached)
+  return i.update({ content: `🎟️ <@${targetId}> può entrare in <#${room.id}>${roleId ? ` (ruolo <@&${roleId}>)` : ''}. Mandagli il link!`, components: [], allowedMentions: { parse: [] } });
+}
+
+async function revokeSubmit(i, room) {
+  const targetId = i.values[0];
+  const target = await i.guild.members.fetch(targetId).catch(() => null); // fetched: the select menu may carry a raw member
+  if (!target) return i.update({ content: 'Non trovo questa persona nel server.', components: [] });
+  if (targetId === ownerOf(room.permissionOverwrites.cache.values())) return i.update({ content: 'Il proprietario entra sempre: non si può togliere l\'accesso.', components: [] });
+  const roleId = guestRoleId(i.guild, room);
+  if (roleId) await target.roles.remove(roleId, `Accesso tolto da ${i.user.tag}`).catch(() => {});
+  if (room.permissionOverwrites.cache.has(targetId)) await room.permissionOverwrites.delete(targetId).catch(() => {});
+  // if it is inside and the room is closed, it goes out with the access (staff stay)
+  const closed = room.permissionOverwrites.cache.get(i.guild.roles.everyone.id)?.deny.has(V.Connect);
+  const inside = room.members.get(targetId);
+  if (inside && closed && !isStaff(inside)) await inside.voice.disconnect(`Accesso tolto da ${i.user.tag}`).catch(() => {});
+  return i.update({ content: `🚫 <@${targetId}> non ha più accesso a questa stanza.`, components: [], allowedMentions: { parse: [] } });
 }
 
 async function kickSubmit(i, room) {
@@ -231,8 +302,11 @@ async function kickSubmit(i, room) {
   const target = room.members.get(targetId);
   if (targetId === i.user.id) return i.update({ content: 'Cacciare te stesso? Esci e basta.', components: [] });
   if (target && isStaff(target)) return i.update({ content: 'Lo staff non si caccia.', components: [] });
+  if (targetId === ownerOf(room.permissionOverwrites.cache.values())) return i.update({ content: 'Il proprietario non si caccia dalla sua stanza.', components: [] });
   // block the way back too (works while the room is open to everyone)
   await room.permissionOverwrites.edit(targetId, { Connect: false }).catch(() => {});
+  const roleId = guestRoleId(i.guild, room);
+  if (roleId && target) await target.roles.remove(roleId, `Cacciato da ${i.user.tag}`).catch(() => {});
   if (target) await target.voice.disconnect(`Cacciato da ${i.user.tag}`).catch(() => {});
   return i.update({ content: `🚪 <@${targetId}> non può più entrare in questa stanza.`, components: [] });
 }
@@ -253,8 +327,10 @@ async function onInteraction(i) {
       case 'lstudio:lock': return await toggleLock(i, room);
       case 'lstudio:limit': return await i.showModal(limitModal());
       case 'lstudio:limit-modal': return await limitSubmit(i, room);
-      case 'lstudio:invite': return await pickUser(i, 'lstudio:invite-select', 'Chi vuoi invitare?', 'Scegli chi può entrare');
-      case 'lstudio:invite-select': return await inviteSubmit(i, room);
+      case 'lstudio:grant': return await pickUser(i, 'lstudio:grant-select', 'A chi dai accesso?', 'Scegli chi può entrare');
+      case 'lstudio:grant-select': return await grantSubmit(i, room);
+      case 'lstudio:revoke': return await pickUser(i, 'lstudio:revoke-select', 'A chi togli l\'accesso?', 'Scegli a chi toglierlo');
+      case 'lstudio:revoke-select': return await revokeSubmit(i, room);
       case 'lstudio:kick': return await pickUser(i, 'lstudio:kick-select', 'Chi vuoi cacciare?', 'Scegli chi cacciare');
       case 'lstudio:kick-select': return await kickSubmit(i, room);
       default: return undefined;
@@ -279,6 +355,13 @@ function init(client) {
       console.error(err);
     }
   });
+  // a room deleted by hand leaves its guest role behind: sweep it (now, and again once it is old enough)
+  client.on('channelDelete', (ch) => {
+    if (ch.type !== ChannelType.GuildVoice || !ch.guild) return;
+    sweepRoles(ch.guild).catch(console.error);
+    const t = setTimeout(() => sweepRoles(ch.guild).catch(console.error), (CFG.roleMinAgeSeconds + 5) * 1000);
+    t.unref?.();
+  });
 }
 
 // After a restart the timers are gone: empty rooms are removed now, rooms with people keep working
@@ -287,8 +370,9 @@ async function onReady(client) {
   if (!CFG.enabled) return;
   for (const g of client.guilds.cache.values()) {
     for (const room of liveRooms(g).values()) {
-      if (room.members.size === 0) await room.delete('Stanza live vuota (riavvio)').catch(() => {});
+      if (room.members.size === 0) await deleteRoom(g, room, 'Stanza live vuota (riavvio)');
     }
+    await sweepRoles(g);
   }
 }
 
