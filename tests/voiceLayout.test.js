@@ -5,6 +5,7 @@ const { categories } = require('../src/template');
 const {
   TEMP_PREFIX, AFK_NAME, GROUPS,
   desiredOrder, planPositions, applyVoiceLayout, parentIdsToLayout, voiceSiblings,
+  nextRoomName, planBalance, needsUserLimit,
 } = require('../src/voiceLayout');
 
 const PARENT = 'battlefield';
@@ -212,4 +213,92 @@ test('parentIdsToLayout guarda solo le categorie con Create Room, gruppi o AFK',
   ];
   const ids = parentIdsToLayout(rooms, { id: 'create', parentId: PARENT });
   assert.deepEqual(ids, [PARENT]);
+});
+
+test('minimi e limiti dei gruppi: Ranked 4x2, Casual 3x6, Duo 3x2, Trio 3x3', () => {
+  assert.deepEqual(GROUPS.map((g) => [g.prefix, g.limit, g.min]), [
+    ['🏆 Ranked', 2, 4],
+    ['🎲 Casual', 6, 3],
+    ['👥 Duo', 2, 3],
+    ['👥 Trio', 3, 3],
+  ]);
+});
+
+test('le nuove Ranked si chiamano (2), anche se le esistenti si chiamano ancora (6)', () => {
+  assert.equal(nextRoomName('🏆 Ranked', 2, ['🏆 Ranked 1 (6)', '🏆 Ranked 2 (6)']), '🏆 Ranked 3 (2)');
+  assert.equal(nextRoomName('👥 Duo', 2, ['👥 Duo 1 (2)']), '👥 Duo 2 (2)');
+  assert.equal(nextRoomName('👥 Trio', 3, ['👥 Trio 1 (3)']), '👥 Trio 2 (3)');
+});
+
+test('needsUserLimit corregge il limite senza toccare il nome', () => {
+  const g = GROUPS[0];
+  assert.equal(needsUserLimit({ userLimit: 6, name: '🏆 Ranked 1 (6)' }, g), true);
+  assert.equal(needsUserLimit({ userLimit: 2, name: '🏆 Ranked 1 (6)' }, g), false);
+});
+
+const ranked = GROUPS[0];
+
+test('sotto il minimo si creano stanze, mai si cancellano', () => {
+  const rooms = [
+    { id: 'r1', name: '🏆 Ranked 1 (6)', members: 0 },
+    { id: 'r2', name: '🏆 Ranked 2 (6)', members: 0 },
+  ];
+  assert.deepEqual(planBalance(rooms, ranked), { create: 2, deleteIds: [] });
+});
+
+test('al minimo, tutte vuote: non si tocca niente', () => {
+  const rooms = [1, 2, 3, 4].map((n) => ({ id: `r${n}`, name: `🏆 Ranked ${n} (2)`, members: 0 }));
+  assert.deepEqual(planBalance(rooms, ranked), { create: 0, deleteIds: [] });
+});
+
+test('tutte piene: si crea una vuota in più', () => {
+  const rooms = [1, 2, 3, 4].map((n) => ({ id: `r${n}`, name: `🏆 Ranked ${n} (2)`, members: 2 }));
+  assert.deepEqual(planBalance(rooms, ranked), { create: 1, deleteIds: [] });
+});
+
+test('vuote extra sopra il minimo: si tolgono le più alte, mai sotto il min, mai quelle occupate', () => {
+  const rooms = [
+    { id: 'r1', name: '🏆 Ranked 1 (6)', members: 2 },
+    { id: 'r2', name: '🏆 Ranked 2 (6)', members: 0 },
+    { id: 'r3', name: '🏆 Ranked 3 (2)', members: 0 },
+    { id: 'r4', name: '🏆 Ranked 4 (2)', members: 0 },
+    { id: 'r5', name: '🏆 Ranked 5 (2)', members: 0 },
+  ];
+  // occupied 1, target max(4, 2) = 4, 5 rooms → delete 1, highest empty = r5
+  assert.deepEqual(planBalance(rooms, ranked), { create: 0, deleteIds: ['r5'] });
+});
+
+test('le stanze occupate non finiscono mai tra quelle da cancellare', () => {
+  const rooms = [
+    { id: 'r1', name: '🏆 Ranked 1 (2)', members: 2 },
+    { id: 'r2', name: '🏆 Ranked 2 (2)', members: 2 },
+    { id: 'r3', name: '🏆 Ranked 3 (2)', members: 2 },
+    { id: 'r4', name: '🏆 Ranked 4 (2)', members: 2 },
+    { id: 'r5', name: '🏆 Ranked 5 (2)', members: 2 },
+  ];
+  // 5 occupied, target = max(4, 6) = 6, need to create 1, delete none
+  assert.deepEqual(planBalance(rooms, ranked), { create: 1, deleteIds: [] });
+});
+
+test('ordine con le stanze extra: Ranked, Casual, Duo, Trio, AFK in fondo', () => {
+  const rooms = [
+    ch('create', '➕ Create Room', 0),
+    ch('tmp', `${TEMP_PREFIX}Luca`, 1),
+    ch('lobby', '🟢 Lobby', 2),
+    ch('r1', '🏆 Ranked 1 (6)', 3),
+    ch('r2', '🏆 Ranked 2 (6)', 4),
+    ch('r3', '🏆 Ranked 3 (2)', 5),
+    ch('r4', '🏆 Ranked 4 (2)', 6),
+    ch('c1', '🎲 Casual 1 (6)', 7),
+    ch('c2', '🎲 Casual 2 (6)', 8),
+    ch('c3', '🎲 Casual 3 (6)', 9),
+    ch('d1', '👥 Duo 1 (2)', 10),
+    ch('d2', '👥 Duo 2 (2)', 11),
+    ch('d3', '👥 Duo 3 (2)', 12),
+    ch('t1', '👥 Trio 1 (3)', 13),
+    ch('t2', '👥 Trio 2 (3)', 14),
+    ch('t3', '👥 Trio 3 (3)', 15),
+    ch('afk', AFK_NAME, 16),
+  ];
+  assert.deepEqual(namesByDesired(rooms, { hubId: 'create' }), rooms.map((c) => c.name));
 });
