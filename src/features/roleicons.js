@@ -12,7 +12,7 @@ const commands = [
     .addStringOption((o) => o.setName('azione').setDescription('Anteprima (default) o applica')
       .addChoices({ name: 'anteprima (non cambia niente)', value: 'preview' }, { name: 'applica', value: 'apply' }))
     .addBooleanOption((o) => o.setName('sovrascrivi').setDescription('Cambia anche le icone già presenti'))
-    .addBooleanOption((o) => o.setName('tutte').setDescription('Includi anche i ruoli esclusi (Egoisti, Scouter, Hunters)')),
+    .addBooleanOption((o) => o.setName('tutte').setDescription('Includi anche i ruoli esclusi nel mapping (nessuno al momento)')),
 ].map((c) => c.toJSON());
 
 let running = false;
