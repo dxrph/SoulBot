@@ -5,7 +5,10 @@ const {
 const { channelByKey, mergeOw, roleMap } = require('../util');
 const { palette, withFooter, baseEmbed } = require('../style');
 const { rateGuard } = require('../rateGuard');
-const { TEMP_PREFIX, GROUPS, numberOf, applyVoiceLayout, parentIdsToLayout } = require('../voiceLayout');
+const {
+  TEMP_PREFIX, GROUPS, CREATE_DELAY_MS, nextRoomName, planBalance, needsUserLimit,
+  applyVoiceLayout, parentIdsToLayout,
+} = require('../voiceLayout');
 
 // ---- join-to-create rooms -------------------------------------------------------------------
 // Temp rooms are the voice channels whose name starts with this prefix (or that were created this session)
@@ -14,9 +17,10 @@ const temp = new Set();
 const isTemp = (ch) => ch && (temp.has(ch.id) || ch.name.startsWith(PREFIX));
 
 // ---- self-balancing match rooms -------------------------------------------------------------
-// Each group always keeps exactly one empty room: when the last empty one gets a player a new
-// one appears, and when extra empty ones pile up they are removed. Rooms with players are never touched.
-// After create/delete, rooms are re-laid out so a new one sits with its group and 🌙 AFK stays last.
+// Each group keeps at least `min` rooms, plus one empty when all are full.
+// Extra empty rooms above that are removed; rooms with people in them are never touched,
+// and the count never goes below `min`. Existing Ranked 1/2 keep their names: only the
+// user limit is set to 2. After create/delete, 🌙 AFK stays last.
 const roomsOf = (guild, g) => guild.channels.cache
   .filter((c) => c.type === ChannelType.GuildVoice && c.name.startsWith(`${g.prefix} `))
   .sort((a, b) => a.rawPosition - b.rawPosition);
@@ -28,29 +32,42 @@ function balance(guild) {
   return run;
 }
 
-async function balanceNow(guild) {
-  for (const g of GROUPS) {
-    const rooms = [...roomsOf(guild, g).values()];
-    if (!rooms.length) continue; // group not set up on this server
-    const empty = rooms.filter((c) => c.members.size === 0);
+const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-    if (!empty.length) {
+async function balanceNow(guild) {
+  let created = 0;
+  for (const g of GROUPS) {
+    let rooms = [...roomsOf(guild, g).values()];
+    if (!rooms.length) continue; // group not set up on this server
+
+    for (const room of rooms) {
+      if (needsUserLimit(room, g)) {
+        await room.setUserLimit(g.limit, 'SoulBot: limite party').catch(() => {});
+      }
+    }
+
+    const plan = planBalance(rooms.map((c) => ({
+      id: c.id, name: c.name, members: c.members.size,
+    })), g);
+
+    for (let i = 0; i < plan.create; i += 1) {
+      if (created) await wait(CREATE_DELAY_MS);
+      rooms = [...roomsOf(guild, g).values()];
       const last = rooms[rooms.length - 1];
-      const used = new Set(rooms.map((c) => numberOf(c.name)));
-      let n = 1;
-      while (used.has(n)) n += 1;
       await guild.channels.create({
-        name: `${g.prefix} ${n} (${g.limit})`,
+        name: nextRoomName(g.prefix, g.limit, rooms.map((c) => c.name)),
         type: ChannelType.GuildVoice,
         parent: last.parentId,
         userLimit: g.limit,
-        position: last.rawPosition + 1,
         permissionOverwrites: mergeOw([...last.permissionOverwrites.cache.values()]),
       });
-    } else if (empty.length > 1) {
-      // keep the lowest-numbered empty room, delete the rest
-      const sorted = empty.sort((a, b) => numberOf(a.name) - numberOf(b.name));
-      for (const extra of sorted.slice(1)) await extra.delete('Too many empty rooms').catch(() => {});
+      created += 1;
+    }
+
+    rooms = [...roomsOf(guild, g).values()];
+    for (const id of plan.deleteIds) {
+      const extra = rooms.find((c) => c.id === id);
+      if (extra && extra.members.size === 0) await extra.delete('Too many empty rooms').catch(() => {});
     }
   }
   await relayout(guild);

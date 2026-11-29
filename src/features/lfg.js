@@ -3,7 +3,7 @@ const {
   TextInputBuilder, TextInputStyle, StringSelectMenuBuilder,
 } = require('discord.js');
 const { roleMap, channelByKey, isStaff } = require('../util');
-const { parseRequest, ranks } = require('../lfgParse');
+const { parseRequest, ranks, defaultPartySize, capPartySize, sizeOptions } = require('../lfgParse');
 const { guildSlash } = require('../slash');
 const { palette, LINE, withFooter, baseEmbed } = require('../style');
 
@@ -25,12 +25,16 @@ const mentionsOf = (text) => [...text.matchAll(/<@(\d+)>/g)].map((m) => m[1]);
 function card({ rank, mode, size, note, players, host }) {
   const full = players.length >= size;
   const slots = Array.from({ length: size }, (_, idx) => (players[idx] ? `<@${players[idx]}>` : '· *posto libero*')).join('\n');
+  const footer = full
+    ? 'Party al completo'
+    : mode === 'ranked'
+      ? 'Premi Unisciti. In ranked si entra solo in duo, a massimo 1 rank di distanza.'
+      : 'Premi Unisciti per prendere un posto';
   return {
     embeds: [withFooter(baseEmbed(full ? palette.ok : mode === 'ranked' ? palette.live : palette.warn)
       .setTitle(`${mode === 'ranked' ? 'Ranked' : 'Casual'} · ${rank}`)
       .setDescription(note ? `> ${note}` : null)
-      .addFields({ name: `Party (${players.length}/${size})`, value: slots }),
-      full ? 'Party al completo' : 'Premi Unisciti per prendere un posto')],
+      .addFields({ name: `Party (${players.length}/${size})`, value: slots }), footer)],
     components: [new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`lfg:join:${host}`).setLabel('Unisciti').setEmoji('🎮').setStyle(ButtonStyle.Success).setDisabled(full),
       new ButtonBuilder().setCustomId(`lfg:leave:${host}`).setLabel('Esci').setStyle(ButtonStyle.Secondary),
@@ -57,9 +61,10 @@ const memberRank = (member) => {
   return ranks.find((r) => R[r.key] && member.roles.cache.has(R[r.key].id))?.key ?? null;
 };
 
-async function postCard({ guild, user, rank, mode, size = 6, note, ping, channel }) {
+async function postCard({ guild, user, rank, mode, size, note, ping, channel }) {
   const target = channel ?? channelByKey(guild, mode === 'ranked' ? 'lfg_ranked' : 'lfg_casual');
   if (!target) throw new Error('Canale LFG non trovato. Usa /add-tools.');
+  size = capPartySize(mode, size ?? defaultPartySize(mode));
   const R = roleMap(guild);
   const pingRole = ping && R.lfg;
   return target.send({
@@ -74,7 +79,7 @@ async function slashLfg(i) {
     guild: i.guild, user: i.user,
     rank: i.options.getString('rank') ?? memberRank(i.member),
     mode: i.options.getString('mode'),
-    size: i.options.getInteger('size') ?? 6,
+    size: capPartySize(i.options.getString('mode'), i.options.getInteger('size')),
     note: i.options.getString('note'),
     ping: i.options.getBoolean('ping'),
   });
@@ -137,7 +142,7 @@ const panels = {
 };
 
 function renderDraft(d) {
-  const size = { 2: 'Duo (2)', 3: 'Trio (3)', 4: 'Squad (4)', 5: 'Cinque (5)', 6: 'Party intero (6)' };
+  const size = sizeOptions(d.mode);
   return {
     embeds: [withFooter(baseEmbed(d.mode === 'ranked' ? palette.live : palette.warn)
       .setTitle('Prepara la richiesta')
@@ -173,7 +178,12 @@ function renderDraft(d) {
 
 async function uiInteraction(i) {
   if (i.customId === 'lfgui:start') {
-    drafts.set(i.user.id, { mode: 'casual', rank: memberRank(i.member), size: 6, note: '', ping: false, channelId: i.channelId, at: Date.now() });
+    const key = LFG_KEYS.find((k) => channelByKey(i.guild, k)?.id === i.channelId);
+    const mode = key === 'lfg_ranked' ? 'ranked' : 'casual';
+    drafts.set(i.user.id, {
+      mode, rank: memberRank(i.member), size: defaultPartySize(mode),
+      note: '', ping: false, channelId: i.channelId, at: Date.now(),
+    });
     return i.reply({ ...renderDraft(drafts.get(i.user.id)), flags: MessageFlags.Ephemeral });
   }
 
@@ -185,7 +195,7 @@ async function uiInteraction(i) {
   d.at = Date.now();
 
   switch (i.customId) {
-    case 'lfgui:mode': d.mode = i.values[0]; break;
+    case 'lfgui:mode': d.mode = i.values[0]; d.size = capPartySize(d.mode, d.size); break;
     case 'lfgui:rank': d.rank = i.values[0] === 'any' ? null : i.values[0]; break;
     case 'lfgui:size': d.size = Number(i.values[0]); break;
     case 'lfgui:ping': d.ping = !d.ping; break;
